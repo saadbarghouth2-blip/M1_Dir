@@ -6,3 +6,21 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Publication hygiene
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+.output/
+.workspace/
+.kilo/
+.sites-runtime/
+private/
+outputs/
+*.log
+*.keystore
+*.p12
+*.pem

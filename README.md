@@ -1,20 +1,27 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# traffic-directions-dashboard
 
-# Run and deploy your AI Studio app
+A reviewed source snapshot of an existing website project.
 
-This contains everything you need to run your app locally.
+## Applications
 
-View your app in AI Studio: https://ai.studio/apps/bab36427-f225-46a5-a723-ad9dad1451df
+### `.`
 
-## Run Locally
+Package: `react-example`.
 
-**Prerequisites:**  Node.js
+Available scripts: `dev`, `build`, `preview`, `clean`, `lint`.
 
+Run package commands from this directory. Review package scripts before installing dependencies.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Use the package manager matching the committed lockfile. Configure your own service credentials before connecting any backend. Build and preview locally before deployment.
+
+## Configuration and privacy
+
+Local environment files, authentication sessions, signing keys, private exports, staff CVs, caches, and Git history are not included. Embedded service tokens found during review were replaced with `CONFIGURE_*` placeholders. Public branding and intentional public contact details are retained.
+
+Set up your own backend project and keys. Do not reuse identifiers from an example as proof of access. Review database policies before running migrations. Do not run seed, reset, deployment, or payment scripts against a production service.
+
+See `PUBLICATION-NOTES.md` for omitted files and validation status.
+
+## License and assets
+
+Existing license notices are retained where supplied. No new license is granted for source or third-party assets without established provenance. Public repository visibility alone does not grant reuse rights. Brand names, photographs, map data, fonts, and media may have separate terms.

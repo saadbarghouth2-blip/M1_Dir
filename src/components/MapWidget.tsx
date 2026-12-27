@@ -17,11 +17,51 @@ interface MapWidgetProps {
 
 type MapProvider = "DARK" | "STREET" | "SATELLITE";
 
+const getTileUrl = (provider: MapProvider) => {
+  switch (provider) {
+    case "STREET":
+      return "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+    case "SATELLITE":
+      return "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+    case "DARK":
+    default:
+      return "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+  }
+};
+
+const getTileAttrib = (provider: MapProvider) => {
+  switch (provider) {
+    case "SATELLITE":
+      return "Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community";
+    case "DARK":
+      return '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+    case "STREET":
+    default:
+      return '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  }
+};
+
+const getProviderMaxZoom = (provider: MapProvider) => provider === "SATELLITE" ? 18 : 19;
+
+const getTileOptions = (provider: MapProvider) => ({
+  attribution: getTileAttrib(provider),
+  maxZoom: getProviderMaxZoom(provider),
+  maxNativeZoom: getProviderMaxZoom(provider),
+  detectRetina: provider !== "SATELLITE",
+  updateWhenZooming: true,
+  keepBuffer: 4
+});
+
+const isValidLatLng = (latLng: [number, number]) => (
+  Number.isFinite(latLng[0]) && Number.isFinite(latLng[1])
+);
+
 type CrewOffset = {
   lat: number;
   lng: number;
   side: string;
   arrow: string;
+  arrowDirection: "right" | "left";
 };
 
 const pointColors = [
@@ -109,7 +149,8 @@ const getCrewOffset = (personId: string, index: number, language: Language, crew
       lat: 0,
       lng: isRight ? groupDistance : -groupDistance,
       side: language === "en" ? (isRight ? "Right" : "Left") : (isRight ? "يمين" : "يسار"),
-      arrow: isRight ? "&#8594;" : "&#8592;"
+      arrow: isRight ? "&#8594;" : "&#8592;",
+      arrowDirection: isRight ? "right" : "left"
     };
   }
 
@@ -122,8 +163,19 @@ const getCrewOffset = (personId: string, index: number, language: Language, crew
     lat: rowOffset,
     lng: (isRightGroup ? groupDistance : -groupDistance) + (isRightInPair ? pairSpread : -pairSpread),
     side: language === "en" ? (isRightGroup ? "Right" : "Left") : (isRightGroup ? "يمين" : "يسار"),
-    arrow: isRightGroup ? "&#8594;" : "&#8592;"
+    arrow: isRightGroup ? "&#8594;" : "&#8592;",
+    arrowDirection: isRightGroup ? "right" : "left"
   };
+};
+
+const getCrewArrowSvg = (direction: CrewOffset["arrowDirection"], color: string) => {
+  const arrowPath = direction === "right" ? "M21 10H5 M11 4l-6 6 6 6" : "M3 10h16 M13 4l6 6-6 6";
+
+  return `
+    <svg class="direction-ltr shrink-0" width="24" height="20" viewBox="0 0 24 20" fill="none" aria-hidden="true">
+      <path d="${arrowPath}" stroke="${color}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  `;
 };
 
 // Helper to calculate segment midpoint and orientation bearing in degrees (0 to 360)
@@ -380,7 +432,7 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
   const activeLanguage = language as Language;
   const t = ui[activeLanguage];
   const isCountsMode = activeTab === "COUNTS";
-  const [mapProvider, setMapProvider] = useState<MapProvider>("DARK");
+  const [mapProvider, setMapProvider] = useState<MapProvider>("SATELLITE");
   const [leafletLoaded, setLeafletLoaded] = useState(false);
   
   // Interactive Simulation controls
@@ -395,6 +447,8 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
   const mapInstanceRef = useRef<any>(null);
   const tileLayerRef = useRef<any>(null);
   const layersGroupRef = useRef<any>(null);
+  const lastFitKeyRef = useRef<string>("");
+  const pendingObserverPopupRef = useRef<string | null>(null);
 
   // Get active volumes per direction to determine color coding
   const directionVolumes = useMemo(() => {
@@ -417,6 +471,16 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
     if (vol > 1500) return "#ef4444"; // high volume (red)
     if (vol > 800) return "#f59e0b"; // moderate volume (amber)
     return "#10b981"; // light volume (green)
+  };
+
+  const handleToggleMapExpanded = () => {
+    setIsMapExpanded((value) => {
+      const nextValue = !value;
+      if (nextValue) {
+        setMapProvider("SATELLITE");
+      }
+      return nextValue;
+    });
   };
 
   // 1. Dynamically load Leaflet CDN JS and CSS
@@ -467,6 +531,7 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
     const map = L.map(mapContainerRef.current, {
       center: [centerLat, centerLng],
       zoom: 15,
+      maxZoom: getProviderMaxZoom(mapProvider),
       zoomControl: true,
       attributionControl: true,
       preferCanvas: true,
@@ -482,45 +547,7 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
     // Initialize Layers Group
     layersGroupRef.current = L.featureGroup().addTo(map);
 
-    // Initial tile layer
-    const getTileUrl = (provider: MapProvider) => {
-      switch (provider) {
-        case "STREET":
-          return "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-        case "SATELLITE":
-          return "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-        case "DARK":
-        default:
-          return "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-      }
-    };
-
-    const getTileAttrib = (provider: MapProvider) => {
-      switch (provider) {
-        case "SATELLITE":
-          return "Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community";
-        case "DARK":
-          return '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
-        case "STREET":
-        default:
-          return '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-      }
-    };
-
-    tileLayerRef.current = L.tileLayer(getTileUrl(mapProvider), {
-      attribution: getTileAttrib(mapProvider),
-      maxZoom: 20
-    }).addTo(map);
-
-    // Fit map to layers bounds initially
-    setTimeout(() => {
-      if (mapInstanceRef.current && layersGroupRef.current) {
-        const bounds = layersGroupRef.current.getBounds();
-        if (bounds.isValid()) {
-          mapInstanceRef.current.fitBounds(bounds, { padding: [30, 30] });
-        }
-      }
-    }, 100);
+    tileLayerRef.current = L.tileLayer(getTileUrl(mapProvider), getTileOptions(mapProvider)).addTo(map);
 
     return () => {
       if (mapInstanceRef.current) {
@@ -563,34 +590,13 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
       mapInstanceRef.current.removeLayer(tileLayerRef.current);
     }
 
-    const getTileUrl = (provider: MapProvider) => {
-      switch (provider) {
-        case "STREET":
-          return "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-        case "SATELLITE":
-          return "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-        case "DARK":
-        default:
-          return "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-      }
-    };
+    const maxZoom = getProviderMaxZoom(mapProvider);
+    mapInstanceRef.current.setMaxZoom(maxZoom);
+    if (mapInstanceRef.current.getZoom() > maxZoom) {
+      mapInstanceRef.current.setZoom(maxZoom);
+    }
 
-    const getTileAttrib = (provider: MapProvider) => {
-      switch (provider) {
-        case "SATELLITE":
-          return "Esri &mdash; Esri, DeLorme, NAVTEQ";
-        case "DARK":
-          return '&copy; <a href="https://carto.com/attributions">CARTO</a>';
-        case "STREET":
-        default:
-          return '&copy; OSM contributors';
-      }
-    };
-
-    tileLayerRef.current = L.tileLayer(getTileUrl(mapProvider), {
-      attribution: getTileAttrib(mapProvider),
-      maxZoom: 20
-    }).addTo(mapInstanceRef.current);
+    tileLayerRef.current = L.tileLayer(getTileUrl(mapProvider), getTileOptions(mapProvider)).addTo(mapInstanceRef.current);
   }, [mapProvider, leafletLoaded]);
 
   // 4. Plot / update items on leaflet map dynamically on state/filters changes
@@ -603,6 +609,8 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
     // Clear previous layers
     layersGroupRef.current.clearLayers();
     const mappedStations = isCountsMode ? manualCountStations : junctions;
+    const hasFocusedSelection = Boolean(selectedJunction || selectedDirection);
+    const boundsLatLngs: [number, number][] = [];
 
     // Pool for tracking all animated vehicles
     const animatedVehicles: {
@@ -613,11 +621,15 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
       speed: number;
       marker: any;
       directionId: number;
+      icon: any;
     }[] = [];
 
     // A. Plot Zones
     zones.forEach((zone) => {
       const latLngs = zone.rings[0].map((coord) => utmToLatLng(coord[0], coord[1]));
+      if (!hasFocusedSelection) {
+        boundsLatLngs.push(...latLngs.filter(isValidLatLng));
+      }
       const zoneColor = getZoneColor(zone.code);
       
       const polygon = L.polygon(latLngs, {
@@ -663,6 +675,7 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
       // We vary the offset slightly based on dir.id so that multiple overlapping directions are displayed as parallel multi-lane roads.
       const laneOffset = routeLaneOffsets.get(dir.id) || 0;
       latLngs = offsetPath(latLngs, laneOffset);
+      boundsLatLngs.push(...latLngs.filter(isValidLatLng));
       
       // In directions/observers mode, every observer/person owns a stable color,
       // and all roads assigned to that person use that same color.
@@ -792,7 +805,7 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
       }
 
       // Spawn dynamic vehicles along this offset road path
-      const numVehicles = Math.max(vehicleDensity, 2); // every separated lane carries its own vehicles
+      const numVehicles = vehicleDensity;
       for (let vIdx = 0; vIdx < numVehicles; vIdx++) {
         const p = (vIdx / numVehicles) + Math.random() * 0.15; // evenly distribute and add tiny random offset
         const progress = p % 1.0;
@@ -834,7 +847,8 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
           progress,
           speed,
           marker: vehicleMarker,
-          directionId: dir.id
+          directionId: dir.id,
+          icon: customVehicleIcon
         });
       }
     });
@@ -842,6 +856,10 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
     // C. Plot Junctions / manual count stations
     mappedStations.forEach((j) => {
       const latLng = utmToLatLng(j.x, j.y);
+      const shouldFitToStation = !hasFocusedSelection || selectedJunction === j.code;
+      if (shouldFitToStation && isValidLatLng(latLng)) {
+        boundsLatLngs.push(latLng);
+      }
       const isSelected = selectedJunction === j.code;
       const manualStation = "crew" in j ? j as ManualCountStation : null;
 
@@ -900,12 +918,6 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
         iconAnchor: isCountsMode ? [32, 32] : undefined
       });
 
-      const marker = L.marker(latLng, { icon: customIcon }).addTo(layersGroupRef.current);
-
-      marker.on("click", () => {
-        onSelectJunction(isSelected ? null : j.code);
-      });
-
       // Get appropriate role name for tooltip
       const group = j.code.split("-")[0];
       const roleTitle = getDirectionRole(j.code, activeLanguage);
@@ -941,8 +953,40 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
         </div>
       `;
 
+      const marker = L.marker(latLng, { icon: customIcon }).addTo(layersGroupRef.current);
+
       if (!isCountsMode) {
         marker.bindTooltip(tooltipText, { sticky: true, className: "custom-leaflet-tooltip" });
+        marker.bindPopup(tooltipText, {
+          className: "custom-leaflet-tooltip",
+          closeButton: true,
+          autoPan: true,
+          keepInView: true,
+          maxWidth: 300,
+          minWidth: 250,
+          offset: [0, -14]
+        });
+      }
+
+      marker.on("click", () => {
+        if (!isCountsMode) {
+          pendingObserverPopupRef.current = isSelected ? null : j.code;
+        }
+        onSelectJunction(isSelected ? null : j.code);
+      });
+
+      if (!isCountsMode && pendingObserverPopupRef.current === j.code) {
+        pendingObserverPopupRef.current = null;
+        window.setTimeout(() => {
+          marker.openPopup();
+          mapInstanceRef.current?.flyTo(latLng, Math.min(18, getProviderMaxZoom(mapProvider)), {
+            animate: true,
+            duration: 0.45
+          });
+          window.setTimeout(() => {
+            mapInstanceRef.current?.panBy([0, -120], { animate: true, duration: 0.25 });
+          }, 480);
+        }, 80);
       }
 
       if (isCountsMode && manualStation) {
@@ -957,13 +1001,14 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
             `)
             .join("");
           const offset = getCrewOffset(person.id, index, activeLanguage, manualStation.crew.length);
+          const arrowSvg = getCrewArrowSvg(offset.arrowDirection, personColor);
 
           const personIcon = L.divIcon({
             className: "custom-count-person-marker-icon",
             html: `
               <div class="relative h-10 min-w-20 px-2 rounded-lg bg-slate-950/95 border flex items-center justify-center gap-1.5 shadow-xl cursor-pointer"
                 style="border-color: ${personColor}; box-shadow: 0 0 12px ${personColor}70;">
-                <span class="direction-ltr text-[12px] font-black leading-none" style="color: ${personColor};">${offset.arrow}</span>
+                ${arrowSvg}
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <circle cx="12" cy="7" r="4" fill="${personColor}" fill-opacity="0.95"/>
                   <path d="M5 21c0-4 3-7 7-7s7 3 7 7" fill="${personColor}" fill-opacity="0.35" stroke="${personColor}" stroke-width="2" stroke-linecap="round"/>
@@ -1007,6 +1052,35 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
       }
     });
 
+    const fitKey = `${activeTab}:${isMapExpanded}:${selectedJunction || "all"}:${selectedDirection || "all"}`;
+    if (boundsLatLngs.length > 0 && lastFitKeyRef.current !== fitKey) {
+      lastFitKeyRef.current = fitKey;
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const map = mapInstanceRef.current;
+          if (!map) return;
+
+          try {
+            map.invalidateSize();
+            if (boundsLatLngs.length === 1) {
+              map.setView(boundsLatLngs[0], Math.min(map.getZoom(), getProviderMaxZoom(mapProvider)));
+              return;
+            }
+
+            const bounds = L.latLngBounds(boundsLatLngs);
+            if (bounds.isValid()) {
+              map.fitBounds(bounds, {
+                padding: isMapExpanded ? [90, 90] : [30, 30],
+                maxZoom: getProviderMaxZoom(mapProvider)
+              });
+            }
+          } catch (error) {
+            console.warn("Skipping map fit because Leaflet bounds were not ready.", error);
+          }
+        });
+      });
+    }
+
     // Start high-performance animation interval loop for all active vehicles
     const intervalId = setInterval(() => {
       if (isPaused) return; // Support live pausing
@@ -1016,31 +1090,17 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
         if (v.progress >= 1.0) {
           v.progress = 0; // Wrap around to the start
         }
-
-        const pos = getPointAlongPath(v.path, v.progress);
-        const nextPos = getPointAlongPath(v.path, Math.min(v.progress + 0.005, 1));
-        const angle = getBearing(pos, nextPos);
-
-        const isDimmed = selectedDirection !== null && selectedDirection !== v.directionId;
-        const iconHtml = getVehicleIconHtml(v.type, angle, isDimmed);
-
         if (v.marker) {
-          v.marker.setLatLng(pos);
-          v.marker.setIcon(L.divIcon({
-            className: "custom-vehicle-marker",
-            html: iconHtml,
-            iconSize: [22, 22],
-            iconAnchor: [11, 11]
-          }));
+          v.marker.setLatLng(getPointAlongPath(v.path, v.progress));
         }
       });
-    }, 45);
+    }, 90);
 
     return () => {
       clearInterval(intervalId);
     };
 
-  }, [leafletLoaded, selectedJunction, selectedDirection, hourlyData, directionVolumes, activeTab, simSpeed, vehicleDensity, activeTypeFilter, isPaused, activeLanguage, t]);
+  }, [leafletLoaded, selectedJunction, selectedDirection, hourlyData, directionVolumes, activeTab, simSpeed, vehicleDensity, activeTypeFilter, isPaused, activeLanguage, isMapExpanded, mapProvider, t]);
 
   return (
     <div
@@ -1128,11 +1188,49 @@ export const MapWidget: React.FC<MapWidgetProps> = ({
 
         <button
           type="button"
-          onClick={() => setIsMapExpanded((value) => !value)}
+          onClick={handleToggleMapExpanded}
           className="absolute top-3 left-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-3 py-2 text-[11px] sm:text-xs font-bold shadow-2xl z-[1000] backdrop-blur-md"
         >
           {isMapExpanded ? t.exitMap : t.expandMap}
         </button>
+
+        {isMapExpanded && (
+          <div className="absolute top-3 right-3 grid grid-cols-3 bg-slate-950/90 p-1 rounded-lg border border-slate-700 text-[11px] gap-1 shadow-2xl z-[1000] backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setMapProvider("DARK")}
+              className={`px-3 py-2 rounded-md transition-all cursor-pointer ${
+                mapProvider === "DARK"
+                  ? "bg-indigo-600 text-white font-medium"
+                  : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <span>{t.darkMap}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMapProvider("STREET")}
+              className={`px-3 py-2 rounded-md transition-all cursor-pointer ${
+                mapProvider === "STREET"
+                  ? "bg-indigo-600 text-white font-medium"
+                  : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <span>{t.streetMap}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMapProvider("SATELLITE")}
+              className={`px-3 py-2 rounded-md transition-all cursor-pointer ${
+                mapProvider === "SATELLITE"
+                  ? "bg-indigo-600 text-white font-medium"
+                  : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <span>{t.satelliteMap}</span>
+            </button>
+          </div>
+        )}
 
         <button
           type="button"
